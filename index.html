@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>For You — Tulips</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #060608;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      touch-action: manipulation;
+    }
+    canvas {
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 9 / 16;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      background: #08070a;
+      box-shadow: 0 18px 60px rgba(0, 0, 0, 0.75);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <script>
+    const canvas = document.getElementById("scene");
+    const ctx = canvas.getContext("2d");
+
+    // Grid resolution (portrait bouquet framing)
+    const COLS = 64;
+    const ROWS = 96;
+    const GLYPHS = ["@", "#", "%", "&", "W", "M", "H", "o", "+", ":", "."];
+
+    const DPR = Math.min(window.devicePixelRatio || 1, 2);
+    const BASE_W = 540;
+    const BASE_H = 960;
+    canvas.width = BASE_W * DPR;
+    canvas.height = BASE_H * DPR;
+    ctx.scale(DPR, DPR);
+
+    const cellW = BASE_W / COLS;
+    const cellH = BASE_H / ROWS;
+
+    // Tulip heads (normalized x, y, radius, tilt, hueShift)
+    const TULIPS = [
+      { x: 0.31, y: 0.30, r: 0.085, tilt: -0.35, hue: -8 },
+      { x: 0.44, y: 0.25, r: 0.090, tilt: -0.15, hue: 0 },
+      { x: 0.58, y: 0.26, r: 0.088, tilt: 0.14, hue: 6 },
+      { x: 0.70, y: 0.33, r: 0.082, tilt: 0.34, hue: -4 },
+      { x: 0.26, y: 0.41, r: 0.086, tilt: -0.42, hue: 4 },
+      { x: 0.39, y: 0.38, r: 0.095, tilt: -0.18, hue: -6 },
+      { x: 0.52, y: 0.37, r: 0.098, tilt: 0.05, hue: 8 },
+      { x: 0.65, y: 0.40, r: 0.092, tilt: 0.28, hue: -2 },
+      { x: 0.75, y: 0.45, r: 0.080, tilt: 0.44, hue: 5 },
+      { x: 0.34, y: 0.49, r: 0.084, tilt: -0.25, hue: 2 },
+      { x: 0.48, y: 0.48, r: 0.090, tilt: 0.02, hue: -5 },
+      { x: 0.60, y: 0.50, r: 0.085, tilt: 0.22, hue: 4 }
+    ];
+
+    // Floating sparkles / tiny petals
+    const PARTICLES = Array.from({ length: 34 }, (_, i) => ({
+      x: ((i * 73) % 100) / 100,
+      y: ((i * 41) % 100) / 100,
+      speed: 0.04 + (i % 7) * 0.012,
+      phase: i * 0.7,
+      size: i % 3 === 0 ? 1.2 : 0.75
+    }));
+
+    function clamp(v, min, max) {
+      return Math.max(min, Math.min(max, v));
+    }
+
+    function sampleBouquet(nx, ny, t) {
+      // Gentle breathing & sway
+      const sway = Math.sin(t * 1.35) * 0.014;
+      const pulse = 1 + Math.sin(t * 2.1) * 0.018;
+      const x = nx - sway * (1 - ny * 0.4);
+      const y = ny;
+
+      // Kraft paper cone (top wide ~0.20..0.80 at y=0.52, bottom tip ~0.50 at y=0.92)
+      const coneTop = 0.48;
+      const coneBot = 0.92;
+      if (y >= coneTop && y <= coneBot) {
+        const u = (y - coneTop) / (coneBot - coneTop);
+        const halfW = (0.33 * (1 - u * 0.86) + 0.025) * pulse;
+        const dx = Math.abs(x - 0.5);
+        if (dx <= halfW) {
+          // Ribbon band around y = 0.77..0.83
+          if (y >= 0.76 && y <= 0.84 && dx <= halfW * 0.92) {
+            const fold = 0.78 + 0.22 * Math.cos((x - 0.5) * 26);
+            return {
+              hit: true,
+              color: `rgb(${Math.round(238 * fold)}, ${Math.round(166 * fold)}, ${Math.round(188 * fold)})`,
+              density: 0.92
+            };
+          }
+          // Kraft paper texture with vertical creases & shading
+          const crease = Math.sin(x * 65 + u * 8) * 0.08 + Math.cos(u * 28) * 0.05;
+          const edgeShade = 1 - (dx / halfW) * 0.35;
+          const shade = clamp((0.88 + crease) * edgeShade, 0.35, 1.15);
+          return {
+            hit: true,
+            color: `rgb(${Math.round(196 * shade)}, ${Math.round(166 * shade)}, ${Math.round(132 * shade)})`,
+            density: 0.72 * shade
+          };
+        }
+      }
+
+      // Ribbon bow tails below cone
+      if (y > 0.82 && y < 0.96) {
+        const tailSpread = (y - 0.82) * 0.55;
+        for (const dir of [-1, 1]) {
+          const tx = 0.5 + dir * (0.04 + tailSpread);
+          if (Math.abs(x - tx) < 0.028 && Math.abs(x - 0.5) < 0.16) {
+            return {
+              hit: true,
+              color: "rgb(235, 152, 179)",
+              density: 0.85
+            };
+          }
+        }
+      }
+
+      // Stems & green leaves behind tulips
+      if (y >= 0.36 && y <= 0.66) {
+        const stemWave = Math.sin(y * 12 + t) * 0.012;
+        for (const sx of [0.35, 0.45, 0.52, 0.61, 0.69]) {
+          if (Math.abs(x - (sx + (0.5 - sx) * ((y - 0.36) / 0.34) + stemWave)) < 0.016) {
+            return {
+              hit: true,
+              color: "rgb(78, 126, 86)",
+              density: 0.65
+            };
+          }
+        }
+      }
+
+      // Tulip heads (layered petals + highlight)
+      for (let i = TULIPS.length - 1; i >= 0; i--) {
+        const tulip = TULIPS[i];
+        const dx = (x - tulip.x) * Math.cos(tulip.tilt) + (y - tulip.y) * Math.sin(tulip.tilt);
+        const dy = -(x - tulip.x) * Math.sin(tulip.tilt) + (y - tulip.y) * Math.cos(tulip.tilt);
+        const r = tulip.r * pulse;
+
+        const petalCut = Math.abs(Math.sin((dx / r) * Math.PI * 1.5)) * 0.16;
+        const dist = Math.sqrt((dx / (r * 1.05)) ** 2 + (dy / (r * 1.18)) ** 2);
+        if (dist <= 1.0 - petalCut * 0.35 && dy <= r * 0.92) {
+          const light = clamp(1.18 - dist * 0.55 - dy * 1.6 + Math.sin(t * 2 + i) * 0.06, 0.42, 1.32);
+          const rCol = clamp(232 * light + tulip.hue, 90, 255);
+          const gCol = clamp(142 * light + tulip.hue * 0.4, 50, 220);
+          const bCol = clamp(162 * light + tulip.hue * 0.5, 65, 225);
+          return {
+            hit: true,
+            color: `rgb(${Math.round(rCol)}, ${Math.round(gCol)}, ${Math.round(bCol)})`,
+            density: clamp(0.45 + (1 - dist) * 0.6, 0.3, 1)
+          };
+        }
+      }
+
+      return { hit: false };
+    }
+
+    function render(nowMs) {
+      const t = nowMs / 1000;
+      ctx.fillStyle = "#08070a";
+      ctx.fillRect(0, 0, BASE_W, BASE_H);
+
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = `700 ${Math.floor(cellH * 1.05)}px "JetBrains Mono", "Courier New", monospace`;
+
+      for (let row = 0; row < ROWS; row++) {
+        const ny = (row + 0.5) / ROWS;
+        for (let col = 0; col < COLS; col++) {
+          const nx = (col + 0.5) / COLS;
+          const cell = sampleBouquet(nx, ny, t);
+          if (!cell.hit) continue;
+
+          const idx = Math.min(
+            GLYPHS.length - 1,
+            Math.floor((1 - cell.density) * GLYPHS.length)
+          );
+          ctx.fillStyle = cell.color;
+          ctx.fillText(GLYPHS[idx], (col + 0.5) * cellW, (row + 0.5) * cellH);
+        }
+      }
+
+      // Floating sparkles/petals
+      for (const p of PARTICLES) {
+        const py = (p.y + t * p.speed) % 1;
+        const px = p.x + Math.sin(t * 1.6 + p.phase) * 0.025;
+        const alpha = 0.35 + 0.45 * Math.sin(t * 3 + p.phase);
+        ctx.fillStyle = `rgba(248, 195, 210, ${alpha.toFixed(2)})`;
+        ctx.font = `700 ${Math.floor(cellH * p.size)}px "Courier New", monospace`;
+        ctx.fillText("*", px * BASE_W, py * BASE_H);
+      }
+
+      requestAnimationFrame(render);
+    }
+
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
