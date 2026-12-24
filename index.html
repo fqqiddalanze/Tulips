@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Tulip Bouquet - ASCII 3D</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #050505;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: Consolas, "JetBrains Mono", "Courier New", monospace;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    canvas {
+      width: 100vw;
+      height: 100vh;
+      display: block;
+      touch-action: manipulation;
+    }
+    #err {
+      position: fixed;
+      inset: 16px;
+      color: #ff6b6b;
+      background: rgba(20, 0, 0, 0.9);
+      border: 1px solid #ff6b6b;
+      padding: 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      white-space: pre-wrap;
+      display: none;
+      z-index: 99;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+  <div id="err"></div>
+
+  <script>
+    const errBox = document.getElementById("err");
+    function showError(msg) {
+      errBox.style.display = "block";
+      errBox.textContent = msg;
+    }
+    window.addEventListener("error", (e) => {
+      showError(`JS Error: ${e.message}\nLine: ${e.lineno}`);
+    });
+    window.addEventListener("unhandledrejection", (e) => {
+      showError(`Promise Error: ${e.reason}`);
+    });
+
+    const USERNAME = "fqqiddalanze";
+    const CHARS = " .:-=+*#%@";
+
+    const TULIPS = [
+      { x: -1.35, y: 0.25, z: -0.2, tiltX: 0.22, tiltZ: 0.26, hue: 342, scale: 0.95 },
+      { x: -0.68, y: 0.55, z:  0.2, tiltX: 0.12, tiltZ: 0.13, hue: 355, scale: 1.04 },
+      { x:  0.00, y: 0.78, z:  0.0, tiltX: 0.00, tiltZ: 0.00, hue: 348, scale: 1.12 },
+      { x:  0.68, y: 0.55, z:  0.2, tiltX: 0.12, tiltZ:-0.13, hue:  10, scale: 1.04 },
+      { x:  1.35, y: 0.25, z: -0.2, tiltX: 0.22, tiltZ:-0.26, hue: 332, scale: 0.95 },
+      { x: -0.35, y: 0.12, z:  0.55, tiltX: 0.28, tiltZ: 0.08, hue: 350, scale: 0.92 },
+      { x:  0.35, y: 0.12, z:  0.55, tiltX: 0.28, tiltZ:-0.08, hue:   4, scale: 0.92 }
+    ];
+
+    const dust = Array.from({ length: 42 }, (_, i) => ({
+      a: (i / 42) * Math.PI * 2,
+      r: 0.8 + (i % 7) * 0.35,
+      y: -1.6 + (i % 11) * 0.34,
+      speed: 0.25 + (i % 5) * 0.08,
+      size: 10 + (i % 3) * 3
+    }));
+
+    function rotY(p, a) {
+      const c = Math.cos(a), s = Math.sin(a);
+      return [p[0] * c + p[2] * s, p[1], -p[0] * s + p[2] * c];
+    }
+    function rotX(p, a) {
+      const c = Math.cos(a), s = Math.sin(a);
+      return [p[0], p[1] * c - p[2] * s, p[1] * s + p[2] * c];
+    }
+    function rotZ(p, a) {
+      const c = Math.cos(a), s = Math.sin(a);
+      return [p[0] * c - p[1] * s, p[0] * s + p[1] * c, p[2]];
+    }
+
+    class Renderer {
+      constructor(canvas) {
+        this.canvas = canvas;
+        this.ctx = canvas.getContext("2d");
+        this.resize();
+        window.addEventListener("resize", () => this.resize());
+      }
+
+      resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        this.w = window.innerWidth;
+        this.h = window.innerHeight;
+        this.canvas.width = Math.floor(this.w * dpr);
+        this.canvas.height = Math.floor(this.h * dpr);
+        this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      project(p, camYaw) {
+        let v = rotY(p, camYaw);
+        const fov = 4.2;
+        const z = v[2] + 5.4;
+        const scale = (Math.min(this.w, this.h) * 0.24) / Math.max(z, 0.8);
+        return {
+          x: this.w * 0.5 + v[0] * scale,
+          y: this.h * 0.52 - v[1] * scale,
+          z
+        };
+      }
+
+      render(elapsed) {
+        const ctx = this.ctx;
+        ctx.fillStyle = "#050505";
+        ctx.fillRect(0, 0, this.w, this.h);
+
+        const camYaw = Math.sin(elapsed * 0.45) * 0.42;
+        const bloom = Math.min(1, elapsed / 2.2);
+        const items = [];
+
+        // Floating dust
+        for (const d of dust) {
+          const y = ((d.y + elapsed * d.speed + 2.2) % 4.4) - 2.2;
+          const p = [Math.cos(d.a + elapsed * 0.2) * d.r, y, Math.sin(d.a + elapsed * 0.2) * d.r];
+          const pr = this.project(p, camYaw);
+          items.push({
+            z: pr.z,
+            draw: () => {
+              ctx.fillStyle = "rgba(255,220,235,0.35)";
+              ctx.font = `${d.size}px Consolas, monospace`;
+              ctx.fillText(".", pr.x, pr.y);
+            }
+          });
+        }
+
+        // Stems + Tulips
+        for (const t of TULIPS) {
+          const sway = Math.sin(elapsed * 1.4 + t.x * 2) * 0.06;
+
+          // Stem segments
+          for (let i = 0; i <= 18; i++) {
+            const k = i / 18;
+            const sx = t.x * (0.25 + 0.75 * k) + sway * k;
+            const sy = -2.2 + k * (t.y + 2.0);
+            const sz = t.z * (0.3 + 0.7 * k);
+            const pr = this.project([sx, sy, sz], camYaw);
+            items.push({
+              z: pr.z,
+              draw: () => {
+                ctx.fillStyle = `hsl(132, 48%, ${26 + k * 18}%)`;
+                ctx.font = "13px Consolas, monospace";
+                ctx.fillText("|", pr.x, pr.y);
+              }
+            });
+          }
+
+          // Petal dome points
+          const stepsU = 14, stepsV = 10;
+          for (let u = 0; u < stepsU; u++) {
+            const theta = (u / stepsU) * Math.PI * 2;
+            for (let v = 0; v < stepsV; v++) {
+              const phi = (v / stepsV) * Math.PI * 0.55;
+              const open = 0.25 + bloom * 0.55;
+              const r = (0.32 + 0.24 * Math.sin(phi * 2.2)) * t.scale * (0.6 + open * 0.5);
+              let pt = [
+                Math.cos(theta) * Math.sin(phi) * r,
+                Math.cos(phi) * 0.85 * t.scale + 0.15 * bloom,
+                Math.sin(theta) * Math.sin(phi) * r
+              ];
+              pt = rotX(pt, t.tiltX + sway);
+              pt = rotZ(pt, t.tiltZ);
+              pt = [pt[0] + t.x, pt[1] + t.y, pt[2] + t.z];
+
+              const pr = this.project(pt, camYaw);
+              const shade = Math.max(0, Math.min(CHARS.length - 1, Math.floor((1 - phi / 1.7) * CHARS.length)));
+              const ch = CHARS[shade];
+              const light = 44 + (1 - phi / 1.7) * 28;
+
+              items.push({
+                z: pr.z,
+                draw: () => {
+                  ctx.fillStyle = `hsl(${t.hue}, 82%, ${light}%)`;
+                  ctx.font = `${Math.round(12 * t.scale)}px Consolas, monospace`;
+                  ctx.fillText(ch, pr.x, pr.y);
+                }
+              });
+            }
+          }
+        }
+
+        items.sort((a, b) => b.z - a.z);
+        for (const it of items) it.draw();
+
+        // HUD
+        const avgBloom = Math.round(bloom * 100);
+        const margin = 20;
+        const lineH = 18;
+        const topY = this.h - margin - lineH * 2;
+        ctx.font = '13px Consolas, "JetBrains Mono", monospace';
+        ctx.fillStyle = "rgb(210, 210, 210)";
+        ctx.fillText(USERNAME, margin, topY);
+        ctx.fillStyle = "rgb(145, 145, 145)";
+        ctx.fillText(`tulips ${TULIPS.length}  bloom ${avgBloom}%`, margin, topY + lineH);
+      }
+    }
+
+    // --- Boot ---
+    const canvas = document.getElementById("canvas");
+    const renderer = new Renderer(canvas);
+    let startTime = null;
+    let paused = false;
+    let elapsed = 0;
+
+    canvas.addEventListener("click", () => {
+      elapsed = 0;
+      startTime = performance.now();
+    });
+
+    function loop(now) {
+      if (!startTime) startTime = now;
+      if (!paused) {
+        elapsed = (now - startTime) / 1000.0;
+      }
+      renderer.render(elapsed);
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
